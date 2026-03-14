@@ -1,6 +1,8 @@
 
-tensorflow
-numpy
+tensorflow==2.11.0
+numpy<2
 opencv-python
 matplotlib
 scikit-learn
+Flask
+requests

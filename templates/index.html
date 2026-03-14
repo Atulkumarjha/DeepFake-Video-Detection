@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>DeepFake Detector</title>
+    <style>
+      body { font-family: Arial, sans-serif; max-width: 800px; margin: 2rem auto; }
+      button { margin: 0.5rem; }
+      #result { margin-top: 1rem; font-weight: bold; }
+    </style>
+  </head>
+  <body>
+    <h1>DeepFake Detector</h1>
+
+    <section>
+      <h2>Record a short video</h2>
+      <video id="preview" autoplay muted playsinline style="width:320px;height:240px;background:#000"></video>
+      <div>
+        <button id="startBtn">Start Recording</button>
+        <button id="stopBtn" disabled>Stop Recording</button>
+        <button id="uploadBtn" disabled>Upload & Predict</button>
+      </div>
+      <p id="status">Status: idle</p>
+      <video id="playback" controls style="display:block; margin-top:1rem; width:320px; height:240px;"></video>
+      <div id="result"></div>
+    </section>
+
+    <section style="margin-top:2rem">
+      <h2>Or upload a file</h2>
+      <form id="uploadForm" action="/predict" method="post" enctype="multipart/form-data">
+        <label for="video">Choose a video file:</label>
+        <input id="fileInput" type="file" name="video" accept="video/*" />
+        <button type="submit">Predict</button>
+      </form>
+    </section>
+
+    <script>
+      const preview = document.getElementById('preview');
+      const playback = document.getElementById('playback');
+      const startBtn = document.getElementById('startBtn');
+      const stopBtn = document.getElementById('stopBtn');
+      const uploadBtn = document.getElementById('uploadBtn');
+      const status = document.getElementById('status');
+      const resultDiv = document.getElementById('result');
+      const fileInput = document.getElementById('fileInput');
+
+      let mediaRecorder;
+      let recordedBlobs;
+      let localStream;
+
+      async function initCamera() {
+        try {
+          localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+          preview.srcObject = localStream;
+        } catch (e) {
+          status.textContent = 'Status: camera access denied or not available';
+          console.error(e);
+        }
+      }
+
+      startBtn.addEventListener('click', async () => {
+        await initCamera();
+        recordedBlobs = [];
+        const options = { mimeType: 'video/webm;codecs=vp8,opus' };
+        try {
+          mediaRecorder = new MediaRecorder(localStream, options);
+        } catch (e) {
+          // fallback without specifying
+          mediaRecorder = new MediaRecorder(localStream);
+        }
+        mediaRecorder.ondataavailable = (event) => {
+          if (event.data && event.data.size > 0) recordedBlobs.push(event.data);
+        };
+        mediaRecorder.onstop = () => {
+          const superBuffer = new Blob(recordedBlobs, { type: recordedBlobs[0].type });
+          playback.src = window.URL.createObjectURL(superBuffer);
+          playback.style.display = 'block';
+          uploadBtn.disabled = false;
+        };
+        mediaRecorder.start();
+        status.textContent = 'Status: recording...';
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+        uploadBtn.disabled = true;
+      });
+
+      stopBtn.addEventListener('click', () => {
+        mediaRecorder.stop();
+        status.textContent = 'Status: recording stopped';
+        startBtn.disabled = false;
+        stopBtn.disabled = true;
+        // stop camera tracks
+        if (localStream) {
+          localStream.getTracks().forEach(t => t.stop());
+        }
+      });
+
+      uploadBtn.addEventListener('click', async () => {
+        status.textContent = 'Status: uploading...';
+        resultDiv.textContent = '';
+        const blob = new Blob(recordedBlobs, { type: recordedBlobs[0].type });
+        const form = new FormData();
+        // give a filename with extension webm
+        form.append('video', blob, 'recording.webm');
+
+        try {
+          const resp = await fetch('/predict', { method: 'POST', body: form });
+          if (!resp.ok) {
+            const txt = await resp.text();
+            status.textContent = 'Status: server error';
+            resultDiv.textContent = 'Server error: ' + txt;
+            return;
+          }
+          const js = await resp.json();
+          status.textContent = 'Status: done';
+          resultDiv.textContent = 'Fake probability: ' + js.fake_probability.toFixed(4);
+        } catch (err) {
+          status.textContent = 'Status: upload failed';
+          resultDiv.textContent = 'Error: ' + err.message;
+        }
+      });
+
+      // handle manual file upload via form (AJAX to show result without reload)
+      document.getElementById('uploadForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = fileInput.files[0];
+        if (!f) return alert('Select a file first');
+        status.textContent = 'Status: uploading file...';
+        const form = new FormData();
+        form.append('video', f, f.name);
+        try {
+          const resp = await fetch('/predict', { method: 'POST', body: form });
+          if (!resp.ok) {
+            const txt = await resp.text();
+            status.textContent = 'Status: server error';
+            resultDiv.textContent = 'Server error: ' + txt;
+            return;
+          }
+          const js = await resp.json();
+          status.textContent = 'Status: done';
+          resultDiv.textContent = 'Fake probability: ' + js.fake_probability.toFixed(4);
+        } catch (err) {
+          status.textContent = 'Status: upload failed';
+          resultDiv.textContent = 'Error: ' + err.message;
+        }
+      });
+    </script>
+  </body>
+</html>
